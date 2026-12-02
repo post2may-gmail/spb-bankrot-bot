@@ -17,12 +17,12 @@ from bankrot_bot.telegram_notify import TelegramNotifier
 
 logger = logging.getLogger(__name__)
 
-# Режим ленты. catalogs_v2 — служебное сообщение в Telegram про ручную очистку старых постов.
+# catalogs_v3: полная очистка БД + перепубликация в Telegram (Alfalot + CDTRF).
 FEED_MODE_KEY = "feed_mode"
-FEED_MODE_CATALOGS = "catalogs_v2"
-NOTICE_KEY = "catalogs_v2_notice_sent"
+FEED_MODE_CATALOGS = "catalogs_v3"
+NOTICE_KEY = "catalogs_v3_notice_sent"
 
-ALLOWED_CATALOG_SOURCES = {"alfalot.ru"}
+ALLOWED_CATALOG_SOURCES = {"alfalot.ru", "cdtrf.ru"}
 
 
 class Scanner:
@@ -55,11 +55,10 @@ class Scanner:
         try:
             async with make_client() as client:
                 if self.db.get_meta(FEED_MODE_KEY) != FEED_MODE_CATALOGS:
-                    # Не трогаем уже актуальные alfalot-лоты в БД — только помечаем режим.
-                    # Старые посты в Telegram без сохранённых message_id бот API удалить не может.
-                    if self.db.get_meta(FEED_MODE_KEY) != "catalogs_v1":
-                        reset_cleared = await self._reset_legacy_feed(client)
+                    # Полный сброс: иначе лоты уже «published» в БД и в Telegram не уходят снова.
+                    reset_cleared = await self._reset_legacy_feed(client)
                     self.db.set_meta(FEED_MODE_KEY, FEED_MODE_CATALOGS)
+                    self.db.set_meta(NOTICE_KEY, "0")
                     logger.info(
                         "feed mode -> %s (reset_cleared=%s)",
                         FEED_MODE_CATALOGS,
@@ -73,12 +72,11 @@ class Scanner:
                     await self.notifier.send_text(
                         client,
                         (
-                            "🔄 <b>Лента обновлена</b>\n\n"
-                            "Публикуем только жилые лоты с прямых ЭТП (сейчас — Alfalot), "
-                            "со статусом «Прием заявок» и адресом «Санкт-Петербург».\n\n"
-                            "⚠️ Сообщения <b>выше этого</b> — старая выдача (tbankrot/fedresurs). "
-                            "Их нужно удалить вручную в чате/канале: бот не видит историю "
-                            "старых постов без их id.\n\n"
+                            "🔄 <b>Лента перезапущена</b>\n\n"
+                            "Источники: прямые каталоги ЭТП "
+                            "(Alfalot + CDTRF).\n"
+                            "Только жилые помещения, адрес со словом «Санкт-Петербург», "
+                            "статус «Прием заявок».\n\n"
                             "Ниже — актуальные объекты."
                         ),
                     )
@@ -147,19 +145,20 @@ class Scanner:
         }
 
     async def _reset_legacy_feed(self, client: httpx.AsyncClient) -> int:
-        """Полная очистка старых лотов (агрегаторы) перед каталожным режимом."""
+        """Полная очистка БД перед новой публикацией в Telegram."""
         rows = self.db.clear_all_lots()
         for row in rows:
             msg_id = row.get("telegram_message_id")
-            if msg_id and str(msg_id).isdigit():
-                try:
-                    await self.notifier.delete_message(client, str(msg_id))
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug(
-                        "telegram delete failed for %s: %s",
-                        row.get("dedupe_key"),
-                        exc,
-                    )
+            if not msg_id:
+                continue
+            try:
+                await self.notifier.delete_message(client, str(msg_id))
+            except Exception as exc:  # noqa: BLE001
+                logger.debug(
+                    "telegram delete failed for %s: %s",
+                    row.get("dedupe_key"),
+                    exc,
+                )
         return len(rows)
 
     async def _purge_stale(
@@ -168,7 +167,6 @@ class Scanner:
         *,
         catalog_seen: set[str],
     ) -> int:
-        """Убирает лоты вне каталогов / с истёкшим приёмом заявок."""
         removed = 0
         for row in self.db.list_lots(limit=5000):
             lot = row_to_lot(row)
@@ -189,7 +187,7 @@ class Scanner:
             removed += 1
             logger.info("removed lot %s (%s)", lot.dedupe_key, reason)
             msg_id = (deleted or {}).get("telegram_message_id") if deleted else None
-            if msg_id and str(msg_id).isdigit():
+            if msg_id:
                 try:
                     await self.notifier.delete_message(client, str(msg_id))
                 except Exception as exc:  # noqa: BLE001
@@ -212,7 +210,6 @@ class Scanner:
         if photos:
             lot.photos = photos
             return lot
-        # Только со страницы самой ЭТП (без зеркал fedresurs/torgiopen).
         scraped = await scrape_photos_from_etp(client, lot.url, limit=10)
         lot.photos = normalize_photo_urls(scraped, limit=10)
         return lot

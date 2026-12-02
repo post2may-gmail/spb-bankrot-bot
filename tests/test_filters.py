@@ -166,6 +166,28 @@ def test_parse_tbankrot_snippet():
     assert lots[0].area_sqm == 45.4
 
 
+def test_cdtrf_item_to_lot():
+    from bankrot_bot.sources.cdtrf import _item_to_lot
+
+    lot = _item_to_lot(
+        {
+            "tradeId": 398758,
+            "tradeLotId": 399293,
+            "name": "Квартира по адресу: г. Санкт-Петербург, поселок Шушары",
+            "tradeStatusDescription": "Прием заявок",
+            "requestTimeEnd": "2027-01-18T21:00:00",
+            "requestTimeBegin": "2026-12-01T10:00:00",
+            "actualPrice": 5857000,
+            "tradeTypeDescription": "Аукцион",
+            "images": [],
+        }
+    )
+    assert lot is not None
+    assert lot.source == "cdtrf.ru"
+    assert lot.applications_end_at.endswith("+03:00")
+    assert passes_lot_filters(lot)[0] is True
+
+
 def test_alfalot_item_to_lot():
     item = {
         "id": 105172,

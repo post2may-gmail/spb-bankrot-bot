@@ -11,10 +11,15 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 DB_PATH = DATA_DIR / "lots.db"
 
-DEFAULT_CATALOG_URL = (
+DEFAULT_ALFALOT = (
     "https://alfalot.ru/showcase/list/realty"
     "?regions=78&status=%D0%9F%D1%80%D0%B8%D0%B5%D0%BC+%D0%B7%D0%B0%D1%8F%D0%B2%D0%BE%D0%BA"
 )
+DEFAULT_CDTRF = (
+    "https://torgi.cdtrf.ru/"
+    "?RecieveReq=true&Categories=21&RegionIds=78&TradeKind=Bankruptcy&PageNum=1"
+)
+DEFAULT_CATALOG_URL = f"{DEFAULT_ALFALOT},{DEFAULT_CDTRF}"
 
 
 class Settings(BaseSettings):
@@ -40,8 +45,10 @@ class Settings(BaseSettings):
 
     @property
     def catalog_url_list(self) -> list[str]:
-        urls = parse_catalog_urls(self.catalog_urls)
-        return urls or [DEFAULT_CATALOG_URL]
+        # Всегда держим базовые витрины + то, что задано в CATALOG_URLS.
+        return parse_catalog_urls(
+            ",".join([DEFAULT_ALFALOT, DEFAULT_CDTRF, self.catalog_urls or ""])
+        )
 
 
 def get_settings() -> Settings:

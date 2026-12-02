@@ -7,6 +7,7 @@ import httpx
 
 from bankrot_bot.models import Lot
 from bankrot_bot.sources.alfalot import fetch_alfalot_catalog
+from bankrot_bot.sources.cdtrf import fetch_cdtrf_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,6 @@ def parse_catalog_urls(raw: str | None) -> list[str]:
             url = piece.strip()
             if url:
                 parts.append(url)
-    # дедуп с сохранением порядка
     out: list[str] = []
     seen: set[str] = set()
     for url in parts:
@@ -41,8 +41,10 @@ async def fetch_catalog_url(
     host = (urlparse(catalog_url).hostname or "").lower()
     if "alfalot.ru" in host:
         return await fetch_alfalot_catalog(client, catalog_url, max_pages=max_pages)
+    if "cdtrf.ru" in host:
+        return await fetch_cdtrf_catalog(client, catalog_url, max_pages=max_pages)
     logger.warning(
-        "каталог пока не поддерживается (%s). Добавьте парсер или дайте другую ссылку.",
+        "каталог пока не поддерживается (%s). Пришлите ссылку — подключим парсер.",
         host or catalog_url,
     )
     return []
