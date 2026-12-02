@@ -132,4 +132,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         result = await scanner.run_once()
         return JSONResponse(result)
 
+    @app.post("/api/publish")
+    async def api_publish() -> JSONResponse:
+        """Досылает в Telegram все лоты со статусом new."""
+        errors: list[str] = []
+        published = await scanner.publish_pending(errors)
+        return JSONResponse(
+            {
+                "ok": not errors,
+                "published_count": published,
+                "telegram_errors": errors[-8:],
+                "counts": db.counts(),
+                "telegram_doctor": await notifier.doctor(),
+            }
+        )
+
+    @app.get("/api/telegram-doctor")
+    async def api_telegram_doctor() -> JSONResponse:
+        return JSONResponse(await notifier.doctor())
+
     return app
