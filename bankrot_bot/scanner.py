@@ -213,12 +213,23 @@ class Scanner:
         """Досылает status=new в Telegram. Можно вызывать отдельно."""
         tg_errors = tg_errors if tg_errors is not None else []
         if self._publish_running:
+            tg_errors.append("publish already running")
             return 0
-        if not self.notifier.configured or self.notifier.dry_run:
+        if not self.notifier.configured:
+            tg_errors.append("telegram not configured")
+            return 0
+        if self.notifier.dry_run:
+            tg_errors.append("dry_run")
             return 0
         self._publish_running = True
         published = 0
         try:
+            # Один раз прогреваем рабочий канал до api.telegram.org (на Timeweb — часто только IP).
+            try:
+                await self.notifier.warmup()
+            except Exception as exc:  # noqa: BLE001
+                tg_errors.append(f"warmup: {exc}")
+
             if self.db.get_meta(NOTICE_KEY) != "1":
                 try:
                     await self.notifier.send_text(
@@ -246,7 +257,7 @@ class Scanner:
                     if msg_id:
                         self.db.mark_published(lot.dedupe_key, msg_id)
                         published += 1
-                        await asyncio.sleep(0.8)
+                        await asyncio.sleep(0.35)
                     else:
                         tg_errors.append(f"{lot.dedupe_key}: empty message_id")
                 except Exception as exc:  # noqa: BLE001
@@ -268,6 +279,8 @@ class Scanner:
             self._publish_running = False
             if tg_errors:
                 self.db.set_meta(LAST_TG_ERROR_KEY, " | ".join(tg_errors[-5:]))
+            elif published:
+                self.db.set_meta(LAST_TG_ERROR_KEY, "")
         return published
 
     def _purge_stale_db(self, *, catalog_seen: set[str]) -> int:

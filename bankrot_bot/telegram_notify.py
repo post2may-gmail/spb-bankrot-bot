@@ -106,6 +106,7 @@ class TelegramNotifier:
         self.api_base = base.rstrip("/") or DEFAULT_API_BASE
         self.proxy = (proxy if proxy is not None else _resolve_proxy()) or None
         self._api_host = urlparse(self.api_base).hostname or "api.telegram.org"
+        self._preferred_via: str | None = None
 
     def _chat_id_value(self) -> int | str:
         if self.chat_id.lstrip("-").isdigit():
@@ -134,6 +135,24 @@ class TelegramNotifier:
             kwargs["transport"] = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
         return kwargs
 
+    async def warmup(self) -> str:
+        """Находит рабочий канал до Bot API и запоминает его для send*."""
+        if self._preferred_via:
+            return self._preferred_via
+        probes = await self._probe_network()
+        # Сначала IP-каналы: на Timeweb DNS-имя часто чёрная дыра, а один из IP жив.
+        ranked = sorted(
+            (p for p in probes if p.get("ok")),
+            key=lambda p: (0 if str(p.get("via", "")).startswith("ip:") else 1),
+        )
+        if not ranked:
+            raise RuntimeError(
+                "api.telegram.org недоступен; задайте TELEGRAM_PROXY или TELEGRAM_API_BASE"
+            )
+        self._preferred_via = str(ranked[0]["via"])
+        logger.info("telegram warmup via %s", self._preferred_via)
+        return self._preferred_via
+
     async def doctor(self) -> dict[str, Any]:
         """Проверка токена/чата и доступности api.telegram.org."""
         if not self.configured:
@@ -144,33 +163,44 @@ class TelegramNotifier:
         if self.dry_run:
             return {"ok": True, "dry_run": True}
         probes = await self._probe_network()
-        working = next((p for p in probes if p.get("ok")), None)
+        working = next(
+            (
+                p
+                for p in sorted(
+                    probes,
+                    key=lambda x: (0 if str(x.get("via", "")).startswith("ip:") else 1),
+                )
+                if p.get("ok")
+            ),
+            None,
+        )
         if not working:
             return {
                 "ok": False,
                 "error": (
                     "Хостинг не достучался до api.telegram.org. "
-                    "Добавьте TELEGRAM_PROXY (http/socks5h) в env Timeweb "
-                    "или перенесите бота на VPS с доступом к Telegram."
+                    "Добавьте TELEGRAM_PROXY (http/socks5h) или TELEGRAM_API_BASE "
+                    "(Cloudflare Worker из tools/telegram-proxy-worker.js)."
                 ),
                 "proxy": self.proxy or "",
                 "api_base": self.api_base,
                 "probes": probes,
             }
+        self._preferred_via = str(working.get("via"))
         try:
-            me = await self._call("getMe", {}, prefer=working.get("via"))
+            me = await self._call("getMe", {}, prefer=self._preferred_via)
             if not me.get("ok"):
                 return {
                     "ok": False,
                     "step": "getMe",
                     "error": me,
-                    "via": working.get("via"),
+                    "via": self._preferred_via,
                     "probes": probes,
                 }
             chat = await self._call(
                 "getChat",
                 {"chat_id": self._chat_id_value()},
-                prefer=working.get("via"),
+                prefer=self._preferred_via,
             )
             if not chat.get("ok"):
                 return {
@@ -178,12 +208,12 @@ class TelegramNotifier:
                     "step": "getChat",
                     "bot": me.get("result"),
                     "error": chat,
-                    "via": working.get("via"),
+                    "via": self._preferred_via,
                     "probes": probes,
                 }
             return {
                 "ok": True,
-                "via": working.get("via"),
+                "via": self._preferred_via,
                 "proxy": self.proxy or "",
                 "bot": me.get("result"),
                 "chat": {
@@ -198,7 +228,7 @@ class TelegramNotifier:
             return {
                 "ok": False,
                 "error": _exc_text(exc),
-                "via": working.get("via"),
+                "via": self._preferred_via,
                 "probes": probes,
             }
 
@@ -258,7 +288,7 @@ class TelegramNotifier:
         prefer: str | None = None,
     ) -> dict[str, Any]:
         errors: list[str] = []
-        order = self._strategy_order(prefer)
+        order = self._strategy_order(prefer or self._preferred_via)
         for via in order:
             try:
                 if via.startswith("ip:"):
@@ -272,6 +302,7 @@ class TelegramNotifier:
                     if status >= 500:
                         raise RuntimeError(f"HTTP {status}: {data}")
                     if isinstance(data, dict):
+                        self._preferred_via = via
                         return data
                     raise RuntimeError(f"bad response: {data!r}")
                 force_ipv4 = via == "httpx_ipv4"
@@ -282,6 +313,7 @@ class TelegramNotifier:
                     data = resp.json()
                     if not isinstance(data, dict):
                         raise RuntimeError(f"bad response: {data!r}")
+                    self._preferred_via = via
                     return data
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{via}: {_exc_text(exc)}")
