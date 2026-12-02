@@ -30,6 +30,8 @@ Telegram-бот и веб-панель для мониторинга лотов 
 - [Альфалот](https://alfalot.ru/showcase/list/realty?regions=78&status=%D0%9F%D1%80%D0%B8%D0%B5%D0%BC+%D0%B7%D0%B0%D1%8F%D0%B2%D0%BE%D0%BA)
 - [CDTRF](https://torgi.cdtrf.ru/?RecieveReq=true&Categories=21&RegionIds=78&TradeKind=Bankruptcy&PageNum=1)
 
+После списка бот **открывает карточку каждого лота**: у CDTRF в витрине часто только «продажа имущества должника…», а квартира и адрес — в `lotInfo` на `/trades/{id}`; у Alfalot доля вроде `1/20` бывает только в meta description витринной карточки.
+
 Дополнительные URL — в `CATALOG_URLS`. Сейчас парсеры: `alfalot.ru`, `cdtrf.ru`. Пришлите следующую ссылку — подключим.
 
 Агрегаторы вроде `tbankrot.ru` / fedresurs **не используются**: только прямые каталоги ЭТП.  

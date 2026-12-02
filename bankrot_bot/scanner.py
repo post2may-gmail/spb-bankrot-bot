@@ -17,8 +17,8 @@ from bankrot_bot.telegram_notify import TelegramNotifier
 logger = logging.getLogger(__name__)
 
 FEED_MODE_KEY = "feed_mode"
-FEED_MODE_CATALOGS = "catalogs_v5"
-NOTICE_KEY = "catalogs_v5_notice_sent"
+FEED_MODE_CATALOGS = "catalogs_v6"
+NOTICE_KEY = "catalogs_v6_notice_sent"
 LAST_TG_ERROR_KEY = "last_telegram_error"
 
 SCAN_LOCK_TIMEOUT_SEC = 90

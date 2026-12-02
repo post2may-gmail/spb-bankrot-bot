@@ -18,7 +18,12 @@ def test_share_words():
     assert has_shared_ownership("Продаётся доля в квартире")
     assert has_shared_ownership("общая долевая собственность")
     assert has_shared_ownership("1/2 долей в праве")
+    assert has_shared_ownership("Продается 1/20 доля в жилом помещении")
+    assert has_shared_ownership("1/20 жилого помещения")
+    assert has_shared_ownership("1 /3 доли в праве на квартиру")
     assert not has_shared_ownership("Квартира целиком без обременений")
+    # номер дела / дата не считаются долей
+    assert not has_shared_ownership("дело А56-33221/2025, торги 12/10/2026")
 
 
 def test_rent_words():
@@ -29,9 +34,11 @@ def test_rent_words():
 def test_apartment_only():
     assert is_apartment("Квартира 45 м2 в Красном Селе")
     assert is_apartment("Жилое помещение, площадь 30,8 м2")
+    assert is_apartment("Повторные торги по продаже 3-к кв. пл. 78,4 кв.м")
     assert not is_apartment("Парковочное место 13.78 м²")
     assert not is_apartment("Нежилое помещение на Салова")
     assert not is_apartment("Картина маслом")
+    assert not is_apartment("Право требования на квартиру в Санкт-Петербурге")
 
 
 def test_address_requires_full_spb_word():
@@ -188,6 +195,69 @@ def test_cdtrf_item_to_lot():
     assert passes_lot_filters(lot)[0] is True
 
 
+def test_cdtrf_trade_card_enriches_hidden_apartment():
+    from bankrot_bot.sources.cdtrf import _item_to_lot, apply_trade_card
+
+    listing = _item_to_lot(
+        {
+            "tradeId": 389426,
+            "tradeLotId": 389961,
+            "name": " продажа имущества должника Корзининой Елены Геннадьевны ",
+            "tradeStatusDescription": "Прием заявок",
+            "requestTimeEnd": "2026-12-08T19:00:00",
+            "requestTimeBegin": "2026-11-02T10:00:00",
+            "actualPrice": 15268500,
+            "tradeTypeDescription": "Аукцион",
+            "images": [],
+        }
+    )
+    assert listing is not None
+    assert passes_lot_filters(listing)[0] is False
+
+    html = """
+    <html><head>
+    <meta property="og:description" content="Лот №1: Квартира, расположенная по адресу: г. Санкт-Петербург, проспект Героев, д.23">
+    </head><body>
+    <script>
+    [["ShallowReactive",1],{"data":2},{"x":3},{"lot":4,"tradeStatusDescription":5,"tradeTypeDescription":6,"name":7},
+    {"lotInfo":8,"name":7,"tradeId":389426,"tradeLotId":389961,"location":9,"priceBegin":10},
+    "Прием заявок","Открытый аукцион"," продажа имущества должника ",
+    "<p>Лот №1: Квартира, расположенная по адресу: г. Санкт-Петербург, проспект Героев, д.23, литера А, квартира 196, кадастровый номер: 78:40:0008341:25628.</p>",
+    "","15268500,00"]
+    </script></body></html>
+    """
+    # payload above is illustrative; use real extracted snippet style via apply on og fallback
+    enriched = apply_trade_card(listing, html)
+    # Without valid devalue table, og:description still fills address/apartment.
+    assert "Квартира" in (enriched.description or enriched.raw_text)
+    assert "Санкт-Петербург" in (enriched.address or enriched.raw_text)
+    assert passes_lot_filters(enriched)[0] is True
+
+
+def test_cdtrf_trade_card_from_fixture_payload():
+    from pathlib import Path
+
+    from bankrot_bot.sources.cdtrf import _item_to_lot, apply_trade_card
+
+    fixture = Path(__file__).parent / "fixtures" / "cdtrf_trade_389426.html"
+    if not fixture.exists():
+        return
+    listing = _item_to_lot(
+        {
+            "tradeId": 389426,
+            "tradeLotId": 389961,
+            "name": " продажа имущества должника Корзининой Елены Геннадьевны ",
+            "tradeStatusDescription": "Прием заявок",
+            "requestTimeEnd": "2026-12-08T19:00:00",
+            "actualPrice": 15268500,
+        }
+    )
+    assert listing is not None
+    enriched = apply_trade_card(listing, fixture.read_text(encoding="utf-8", errors="replace"))
+    assert passes_lot_filters(enriched) == (True, "ok")
+    assert "Героев" in (enriched.address or "")
+
+
 def test_alfalot_item_to_lot():
     item = {
         "id": 105172,
@@ -221,3 +291,39 @@ def test_alfalot_item_to_lot():
     assert "Санкт-Петербург" in lot.address
     assert lot.area_sqm == 55.4
     assert passes_lot_filters(lot)[0] is True
+
+
+def test_alfalot_showcase_detects_share_fraction():
+    from bankrot_bot.sources.alfalot import apply_showcase_card, item_to_lot
+
+    item = {
+        "id": 104116,
+        "title": "Помещение Жилое помещение 43.9 кв.м в Санкт-Петербург",
+        "location": "Санкт-Петербург",
+        "price": 100000,
+        "status": "Прием заявок",
+        "bid_end_date": "2027-01-12T17:00:00+03:00",
+        "url": "https://bankrupt.alfalot.ru/public/public-offers/lots/view/550019/",
+        "photos": [],
+        "extension": [
+            {
+                "type": "rosreestr",
+                "fields": {
+                    "field1": "43.90",
+                    "field6": "Российская Федерация, г. Санкт-Петербург, посёлок Шушары",
+                },
+            }
+        ],
+    }
+    lot = item_to_lot(item)
+    assert lot is not None
+    assert passes_lot_filters(lot)[0] is True  # в списке доля не видна
+
+    html = """
+    <html><head>
+      <title>ЭТП Альфалот - Помещение</title>
+      <meta name="description" content="Продается 1/20 доля в жилом помещении площадью 43,9 кв. м. по адресу: Санкт-Петербург, посёлок Шушары, Славянка, Полоцкая улица, дом 11, корпус 2, литера А, квартира 175.">
+    </head><body></body></html>
+    """
+    enriched = apply_showcase_card(lot, html)
+    assert passes_lot_filters(enriched) == (False, "share")
