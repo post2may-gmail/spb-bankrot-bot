@@ -118,6 +118,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "scan_interval_sec": settings.scan_interval_sec,
                 "catalog_urls": settings.catalog_url_list,
                 "feed_mode": db.get_meta("feed_mode"),
+                "last_telegram_error": db.get_meta("last_telegram_error") or "",
+                "scan_running": scanner.running,
             }
         )
 

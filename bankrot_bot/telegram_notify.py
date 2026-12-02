@@ -65,9 +65,20 @@ def _esc(text: str) -> str:
 
 class TelegramNotifier:
     def __init__(self, token: str, chat_id: str, *, dry_run: bool = False) -> None:
-        self.token = token.strip()
-        self.chat_id = chat_id.strip()
+        self.token = (token or "").strip().strip('"').strip("'")
+        # Убираем случайные кавычки/пробелы из секретов Timeweb.
+        raw_chat = (chat_id or "").strip().strip('"').strip("'")
+        self.chat_id = raw_chat
         self.dry_run = dry_run
+
+    def _chat_id_value(self) -> int | str:
+        """Telegram принимает int для числовых chat_id."""
+        if self.chat_id.lstrip("-").isdigit():
+            try:
+                return int(self.chat_id)
+            except ValueError:
+                return self.chat_id
+        return self.chat_id
 
     @property
     def configured(self) -> bool:
@@ -123,10 +134,10 @@ class TelegramNotifier:
         resp = await client.post(
             self._api("sendMessage"),
             json={
-                "chat_id": self.chat_id,
+                "chat_id": self._chat_id_value(),
                 "text": text,
                 "parse_mode": "HTML",
-                "disable_web_page_preview": False,
+                "disable_web_page_preview": True,
             },
             timeout=30.0,
         )
@@ -160,7 +171,7 @@ class TelegramNotifier:
             form_files.append((attach, (f"{attach}.{ext}", blob, mime)))
 
         data = {
-            "chat_id": self.chat_id,
+            "chat_id": str(self._chat_id_value()),
             "media": json.dumps(media, ensure_ascii=False),
         }
         resp = await client.post(
@@ -191,7 +202,7 @@ class TelegramNotifier:
 
         resp = await client.post(
             self._api("sendMediaGroup"),
-            json={"chat_id": self.chat_id, "media": media},
+            json={"chat_id": self._chat_id_value(), "media": media},
             timeout=60.0,
         )
         data = resp.json()
@@ -238,7 +249,7 @@ class TelegramNotifier:
             seen.add(mid)
             resp = await client.post(
                 self._api("deleteMessage"),
-                json={"chat_id": self.chat_id, "message_id": mid},
+                json={"chat_id": self._chat_id_value(), "message_id": mid},
                 timeout=20.0,
             )
             data = resp.json()
