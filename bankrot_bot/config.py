@@ -33,9 +33,6 @@ class Settings(BaseSettings):
     host: str = Field(default="0.0.0.0", alias="HOST")
     # Прямые каталоги ЭТП (через запятую или с новой строки).
     catalog_urls: str = Field(default=DEFAULT_CATALOG_URL, alias="CATALOG_URLS")
-    # Старые агрегаторы по умолчанию выключены — у tbankrot адреса ЭТП скрыты.
-    enable_tbankrot: bool = Field(default=False, alias="ENABLE_TBANKROT")
-    enable_torgi: bool = Field(default=False, alias="ENABLE_TORGI")
 
     @property
     def telegram_configured(self) -> bool:

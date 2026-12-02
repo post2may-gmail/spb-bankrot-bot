@@ -33,10 +33,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         db,
         notifier,
         max_pages=settings.max_pages_per_source,
-        use_sample_fallback=True,
         catalog_urls=settings.catalog_url_list,
-        enable_tbankrot=settings.enable_tbankrot,
-        enable_torgi=settings.enable_torgi,
     )
     state: dict[str, Any] = {
         "settings": settings,
@@ -93,13 +90,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "interval": settings.scan_interval_sec,
             "filters": [
                 "Только квартира / жилое помещение",
-                "Санкт-Петербург",
-                "Продажа",
-                "Банкротство",
+                "В адресе — «Санкт-Петербург»",
+                "Только «Прием заявок»",
+                "После дедлайна лот удаляется",
                 "Без долевой собственности",
-                "С фото в Telegram, если есть",
             ],
-            "sources": ["tbankrot.ru", "ГИС «Торги» / открытые данные"],
+            "sources": settings.catalog_url_list,
         }
 
     @app.get("/", response_class=HTMLResponse)

@@ -255,6 +255,13 @@ class Database:
             conn.execute("DELETE FROM lots WHERE dedupe_key = ?", (dedupe_key,))
             return data
 
+    def clear_all_lots(self) -> list[dict[str, Any]]:
+        """Удаляет все лоты. Возвращает удалённые строки (для очистки Telegram)."""
+        with self.connection() as conn:
+            rows = [dict(r) for r in conn.execute("SELECT * FROM lots").fetchall()]
+            conn.execute("DELETE FROM lots")
+            return rows
+
     def list_lots(
         self,
         *,
