@@ -146,7 +146,8 @@ uvicorn main:app --host 0.0.0.0 --port 80
 |------------------------|----------------------|
 | `TELEGRAM_BOT_TOKEN` | токен от @BotFather (длинная строка с `:`) |
 | `TELEGRAM_CHAT_ID` | число id чата/канала (например `123456789` или `-100…`) |
-| `TELEGRAM_PROXY` | **если в панели 18 лотов, а в Telegram 0 и doctor пишет ConnectTimeout** — HTTP/SOCKS прокси до Telegram, например `socks5h://user:pass@host:port` |
+| `TELEGRAM_PROXY` | опционально: HTTP/SOCKS прокси, например `socks5h://user:pass@host:port` |
+| `TELEGRAM_API_BASE` | **если doctor пишет ConnectTimeout** — URL Cloudflare Worker из `tools/telegram-proxy-worker.js` (бесплатно), например `https://tg-proxy.xxx.workers.dev` |
 | `HOST` | `0.0.0.0` |
 | `PORT` | `80` |
 | `SCAN_INTERVAL_SEC` | `300` |
@@ -185,6 +186,10 @@ uvicorn main:app --host 0.0.0.0 --port 80
 2. Есть счётчики и список лотов (или кнопка «Сканировать сейчас»).  
 3. В Telegram в нужный чат/канал приходят сообщения о лотах (не сразу — после скана).  
 4. Если в панели написано «Telegram: нужен токен» — переменные в Timeweb не подхватились: проверьте имена **точно** `TELEGRAM_BOT_TOKEN` и `TELEGRAM_CHAT_ID`, сохраните и сделайте **Redeploy**.
+5. Если в панели лоты есть (например 18), а в Telegram тишина и `/api/telegram-doctor` пишет `ConnectTimeout` — **Timeweb Apps не достучался до api.telegram.org**. Решение без платного прокси:
+   - задеплойте Worker из `tools/telegram-proxy-worker.js` в Cloudflare (бесплатный план);
+   - в Timeweb добавьте `TELEGRAM_API_BASE=https://ваш-воркер.workers.dev`;
+   - Redeploy → на панели нажмите **«Дослать в Telegram»**.
 
 ---
 
