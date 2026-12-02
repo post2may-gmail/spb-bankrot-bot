@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 import httpx
 
+from bankrot_bot.dates import format_deadline_ru
 from bankrot_bot.models import Lot
-from bankrot_bot.photos import normalize_photo_urls
+from bankrot_bot.photos import collect_downloadable_photos, normalize_photo_urls
 from bankrot_bot.source_label import auction_form_label, source_label_from_url
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,9 @@ def format_lot_message(lot: Lot, *, short: bool = False) -> str:
     ]
     if lot.address:
         lines.append(f"📍 {_esc(lot.address)}")
+    deadline = format_deadline_ru(lot.applications_end_at)
+    if deadline:
+        lines.append(f"⏱ Заявки до: {_esc(deadline)}")
     form_label = auction_form_label(lot.auction_form)
     if form_label:
         lines.append(f"🏛 Форма: {_esc(form_label)}")
@@ -71,23 +76,47 @@ class TelegramNotifier:
     def _api(self, method: str) -> str:
         return f"https://api.telegram.org/bot{self.token}/{method}"
 
-    async def send_lot(self, client: httpx.AsyncClient, lot: Lot) -> str | None:
+    async def send_lot(
+        self,
+        client: httpx.AsyncClient,
+        lot: Lot,
+        *,
+        photos_only: bool = False,
+    ) -> str | None:
         if self.dry_run or not self.configured:
             logger.info("dry-run / no telegram: skip publish %s", lot.dedupe_key)
             return None
 
-        photos = normalize_photo_urls(lot.photos, limit=10)
-        if photos:
-            try:
-                return await self._send_media_group(client, lot, photos)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "media group failed for %s (%s), fallback to text: %s",
+        photo_urls = normalize_photo_urls(lot.photos, limit=10)
+        if photo_urls:
+            files = await collect_downloadable_photos(client, photo_urls, limit=10)
+            if files:
+                try:
+                    return await self._send_media_group_files(client, lot, files)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "media group upload failed for %s (%s files), try URL fallback: %s",
+                        lot.dedupe_key,
+                        len(files),
+                        exc,
+                    )
+                    try:
+                        return await self._send_media_group_urls(client, lot, photo_urls)
+                    except Exception as exc2:  # noqa: BLE001
+                        logger.warning(
+                            "media group URL failed for %s: %s",
+                            lot.dedupe_key,
+                            exc2,
+                        )
+            else:
+                logger.info(
+                    "no downloadable photos for %s (had %s urls)",
                     lot.dedupe_key,
-                    len(photos),
-                    exc,
+                    len(photo_urls),
                 )
 
+        if photos_only:
+            return None
         return await self._send_text(client, format_lot_message(lot))
 
     async def _send_text(self, client: httpx.AsyncClient, text: str) -> str | None:
@@ -106,7 +135,46 @@ class TelegramNotifier:
             raise RuntimeError(f"Telegram API error: {data}")
         return str(data.get("result", {}).get("message_id", "") or "") or None
 
-    async def _send_media_group(
+    async def _send_media_group_files(
+        self,
+        client: httpx.AsyncClient,
+        lot: Lot,
+        files: list[tuple[bytes, str]],
+    ) -> str | None:
+        """Альбом как у каналов: файлы upload, не чужие URL (их Telegram часто не открывает)."""
+        caption = format_lot_message(lot, short=True)
+        media: list[dict[str, Any]] = []
+        form_files: list[tuple[str, tuple[str, bytes, str]]] = []
+        for i, (blob, ext) in enumerate(files[:10]):
+            attach = f"photo{i}"
+            mime = {
+                "jpg": "image/jpeg",
+                "png": "image/png",
+                "webp": "image/webp",
+            }.get(ext, "image/jpeg")
+            item: dict[str, Any] = {"type": "photo", "media": f"attach://{attach}"}
+            if i == 0:
+                item["caption"] = caption
+                item["parse_mode"] = "HTML"
+            media.append(item)
+            form_files.append((attach, (f"{attach}.{ext}", blob, mime)))
+
+        data = {
+            "chat_id": self.chat_id,
+            "media": json.dumps(media, ensure_ascii=False),
+        }
+        resp = await client.post(
+            self._api("sendMediaGroup"),
+            data=data,
+            files=form_files,
+            timeout=120.0,
+        )
+        payload = resp.json()
+        if not payload.get("ok"):
+            raise RuntimeError(f"Telegram sendMediaGroup(files) error: {payload}")
+        return self._first_message_id(payload)
+
+    async def _send_media_group_urls(
         self,
         client: httpx.AsyncClient,
         lot: Lot,
@@ -114,7 +182,7 @@ class TelegramNotifier:
     ) -> str | None:
         caption = format_lot_message(lot, short=True)
         media: list[dict[str, Any]] = []
-        for i, photo_url in enumerate(photos):
+        for i, photo_url in enumerate(photos[:10]):
             item: dict[str, Any] = {"type": "photo", "media": photo_url}
             if i == 0:
                 item["caption"] = caption
@@ -129,10 +197,13 @@ class TelegramNotifier:
         data = resp.json()
         if not data.get("ok"):
             raise RuntimeError(f"Telegram sendMediaGroup error: {data}")
+        return self._first_message_id(data)
+
+    @staticmethod
+    def _first_message_id(data: dict[str, Any]) -> str | None:
         results = data.get("result") or []
         if not results:
             return None
-        # media group returns a list of messages
         first = results[0] if isinstance(results, list) else results
         return str(first.get("message_id", "") or "") or None
 
@@ -140,3 +211,16 @@ class TelegramNotifier:
         if self.dry_run or not self.configured:
             return
         await self._send_text(client, text)
+
+    async def delete_message(self, client: httpx.AsyncClient, message_id: str) -> None:
+        if self.dry_run or not self.configured or not message_id:
+            return
+        resp = await client.post(
+            self._api("deleteMessage"),
+            json={"chat_id": self.chat_id, "message_id": int(message_id)},
+            timeout=20.0,
+        )
+        data = resp.json()
+        if not data.get("ok"):
+            # Для media group удаляется только одно сообщение — этого достаточно.
+            logger.debug("deleteMessage %s: %s", message_id, data)

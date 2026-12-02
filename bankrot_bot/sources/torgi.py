@@ -8,6 +8,7 @@ import httpx
 
 from bankrot_bot.models import Lot
 from bankrot_bot.photos import normalize_photo_urls
+from bankrot_bot.source_label import source_label_from_url
 
 logger = logging.getLogger(__name__)
 
@@ -182,13 +183,23 @@ def _from_torgiopen_item(item: dict[str, Any]) -> Lot | None:
     if not url:
         url = f"https://torgiopen.ru/lots/{external_id}"
 
-    # Предпочитаем ссылку на ГИС, если есть.
+    # Предпочитаем первоисточник: ГИС, затем ЕФРСБ / ЭТП из sources.
     for s in sources:
         if isinstance(s, dict) and "torgi.gov.ru" in str(s.get("sourceUrl") or ""):
             url = s["sourceUrl"]
             break
+    if "torgiopen.ru" in url or not url:
+        for s in sources:
+            if not isinstance(s, dict):
+                continue
+            candidate = str(s.get("sourceUrl") or "")
+            if candidate and "torgiopen.ru" not in candidate:
+                url = candidate
+                break
+    if not url:
+        url = primary or f"https://torgiopen.ru/lots/{external_id}"
 
-    label = "torgi.gov.ru" if "torgi.gov.ru" in url else "torgiopen"
+    label = source_label_from_url(url, fallback="")
     return Lot(
         source=label,
         external_id=external_id,

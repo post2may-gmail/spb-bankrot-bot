@@ -34,6 +34,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         notifier,
         max_pages=settings.max_pages_per_source,
         use_sample_fallback=True,
+        catalog_urls=settings.catalog_url_list,
+        enable_tbankrot=settings.enable_tbankrot,
+        enable_torgi=settings.enable_torgi,
     )
     state: dict[str, Any] = {
         "settings": settings,

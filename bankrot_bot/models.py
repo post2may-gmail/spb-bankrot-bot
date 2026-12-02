@@ -26,6 +26,10 @@ class Lot:
     raw_text: str = ""
     photos: list[str] = field(default_factory=list)
     dedupe_key: str = ""
+    # Статус на ЭТП, например «Прием заявок».
+    lot_status: str = ""
+    # ISO-дата/время окончания приёма заявок (с таймзоной или UTC).
+    applications_end_at: str | None = None
 
     def __post_init__(self) -> None:
         if not self.dedupe_key:

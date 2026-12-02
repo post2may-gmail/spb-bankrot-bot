@@ -5,9 +5,16 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from bankrot_bot.sources.catalogs import parse_catalog_urls
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 DB_PATH = DATA_DIR / "lots.db"
+
+DEFAULT_CATALOG_URL = (
+    "https://alfalot.ru/showcase/list/realty"
+    "?regions=78&status=%D0%9F%D1%80%D0%B8%D0%B5%D0%BC+%D0%B7%D0%B0%D1%8F%D0%B2%D0%BE%D0%BA"
+)
 
 
 class Settings(BaseSettings):
@@ -24,10 +31,20 @@ class Settings(BaseSettings):
     max_pages_per_source: int = Field(default=3, alias="MAX_PAGES_PER_SOURCE")
     dry_run: bool = Field(default=False, alias="DRY_RUN")
     host: str = Field(default="0.0.0.0", alias="HOST")
+    # Прямые каталоги ЭТП (через запятую или с новой строки).
+    catalog_urls: str = Field(default=DEFAULT_CATALOG_URL, alias="CATALOG_URLS")
+    # Старые агрегаторы по умолчанию выключены — у tbankrot адреса ЭТП скрыты.
+    enable_tbankrot: bool = Field(default=False, alias="ENABLE_TBANKROT")
+    enable_torgi: bool = Field(default=False, alias="ENABLE_TORGI")
 
     @property
     def telegram_configured(self) -> bool:
         return bool(self.telegram_bot_token.strip() and self.telegram_chat_id.strip())
+
+    @property
+    def catalog_url_list(self) -> list[str]:
+        urls = parse_catalog_urls(self.catalog_urls)
+        return urls or [DEFAULT_CATALOG_URL]
 
 
 def get_settings() -> Settings:

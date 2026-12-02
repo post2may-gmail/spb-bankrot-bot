@@ -1,6 +1,16 @@
-from bankrot_bot.filters import has_shared_ownership, is_apartment, is_rent, passes_lot_filters
+from datetime import datetime, timedelta, timezone
+
+from bankrot_bot.dates import is_applications_open
+from bankrot_bot.filters import (
+    address_has_spb,
+    has_shared_ownership,
+    is_apartment,
+    is_rent,
+    passes_lot_filters,
+)
 from bankrot_bot.models import Lot
 from bankrot_bot.photos import normalize_photo_urls
+from bankrot_bot.sources.alfalot import item_to_lot
 from bankrot_bot.sources.tbankrot import parse_listing_html
 
 
@@ -24,7 +34,25 @@ def test_apartment_only():
     assert not is_apartment("Картина маслом")
 
 
+def test_address_requires_full_spb_word():
+    assert address_has_spb("Санкт-Петербург, Невский пр.")
+    assert address_has_spb("г. Санкт-Петербург, ул. Вербная")
+    assert not address_has_spb("СПб, Невский")
+    assert not address_has_spb("Ленинградская область")
+
+
+def test_applications_open():
+    future = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+    past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    assert is_applications_open(lot_status="Прием заявок", applications_end_at=future)
+    assert is_applications_open(lot_status="Приём заявок", applications_end_at=future)
+    assert not is_applications_open(lot_status="Прием заявок", applications_end_at=past)
+    assert not is_applications_open(lot_status="Торги объявлены", applications_end_at=future)
+    assert not is_applications_open(lot_status="", applications_end_at=future)
+
+
 def test_passes_filters():
+    future = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
     ok = Lot(
         source="t",
         external_id="1",
@@ -32,6 +60,8 @@ def test_passes_filters():
         description="Продажа целиком",
         url="https://example.com/1",
         address="Санкт-Петербург, Невский пр.",
+        lot_status="Прием заявок",
+        applications_end_at=future,
     )
     assert passes_lot_filters(ok)[0] is True
 
@@ -42,8 +72,34 @@ def test_passes_filters():
         description="Жилое помещение целиком",
         url="https://example.com/1b",
         address="Санкт-Петербург",
+        lot_status="Прием заявок",
+        applications_end_at=future,
     )
     assert passes_lot_filters(living)[0] is True
+
+    spb_short = Lot(
+        source="t",
+        external_id="1c",
+        title="Квартира 32 м²",
+        description="Продажа",
+        url="https://example.com/1c",
+        address="СПб, Невский",
+        lot_status="Прием заявок",
+        applications_end_at=future,
+    )
+    assert passes_lot_filters(spb_short) == (False, "region")
+
+    expired = Lot(
+        source="t",
+        external_id="1d",
+        title="Квартира 32 м²",
+        description="Продажа",
+        url="https://example.com/1d",
+        address="Санкт-Петербург",
+        lot_status="Прием заявок",
+        applications_end_at=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+    )
+    assert passes_lot_filters(expired) == (False, "not_accepting")
 
     parking = Lot(
         source="t",
@@ -52,6 +108,8 @@ def test_passes_filters():
         description="машино-место",
         url="https://example.com/2",
         address="Санкт-Петербург",
+        lot_status="Прием заявок",
+        applications_end_at=future,
     )
     assert passes_lot_filters(parking) == (False, "not_apartment")
 
@@ -61,6 +119,9 @@ def test_passes_filters():
         title="Доля в квартире",
         description="долевой собственник",
         url="https://example.com/3",
+        address="Санкт-Петербург",
+        lot_status="Прием заявок",
+        applications_end_at=future,
     )
     assert passes_lot_filters(share) == (False, "share")
 
@@ -73,10 +134,17 @@ def test_normalize_photos():
             "https://cdn.example/a.jpg",
             "https://cdn.example/akt_priemki.jpg",
             "https://cdn.example/b.png",
+            "https://tbankrot.ru/img/cat/cat_2.png",
+            "https://webapi.torgi.cdtrf.ru/LotImage/public?LotImageSize=Medium&ImageId=abc-1&LotId=1&TradeId=2",
+            "https://webapi.torgi.cdtrf.ru/LotImage/public?LotImageSize=Large&ImageId=abc-1&LotId=1&TradeId=2",
         ],
         limit=10,
     )
-    assert urls == ["https://cdn.example/a.jpg", "https://cdn.example/b.png"]
+    assert urls[0] == "https://cdn.example/a.jpg"
+    assert urls[1] == "https://cdn.example/b.png"
+    assert len(urls) == 3
+    assert "LotImageSize=Large" in urls[2]
+    assert "ImageId=abc-1" in urls[2]
 
 
 def test_parse_tbankrot_snippet():
@@ -96,3 +164,38 @@ def test_parse_tbankrot_snippet():
     assert lots[0].external_id == "8232068"
     assert lots[0].price == 5580000.0
     assert lots[0].area_sqm == 45.4
+
+
+def test_alfalot_item_to_lot():
+    item = {
+        "id": 105172,
+        "title": "Помещение Жилое помещение 55.4 кв.м в Санкт-Петербург",
+        "location": "Санкт-Петербург",
+        "price": 9900000,
+        "current_price": "9900000.00",
+        "status": "Прием заявок",
+        "bid_end_date": "2027-01-12T17:00:00+03:00",
+        "auction_type": "Открытый аукцион",
+        "url": "https://bankrupt.alfalot.ru/public/auctions/lots/view/552509/",
+        "photos": [],
+        "category": {"id": 1, "title": "Недвижимость"},
+        "extension": [
+            {
+                "type": "rosreestr",
+                "fields": {
+                    "field1": "55.40",
+                    "field6": (
+                        "Российская Федерация, г. Санкт-Петербург, "
+                        "ул. Вербная, д. 20/2 литера А, кв. 397"
+                    ),
+                },
+            }
+        ],
+    }
+    lot = item_to_lot(item)
+    assert lot is not None
+    assert lot.source == "alfalot.ru"
+    assert lot.lot_status == "Прием заявок"
+    assert "Санкт-Петербург" in lot.address
+    assert lot.area_sqm == 55.4
+    assert passes_lot_filters(lot)[0] is True

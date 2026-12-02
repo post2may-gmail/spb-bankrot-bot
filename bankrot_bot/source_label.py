@@ -56,6 +56,8 @@ def source_label_from_url(url: str, fallback: str = "") -> str:
         return "lot-online.ru"
     if "cdtrf.ru" in host:
         return "cdtrf.ru"
+    if "alfalot.ru" in host:
+        return "alfalot.ru"
     if "sberbank" in host or "portal-da.ru" in host:
         return host
     if "torgiopen.ru" in host:
