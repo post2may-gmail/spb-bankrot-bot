@@ -31,6 +31,9 @@ class Settings(BaseSettings):
 
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
     telegram_chat_id: str = Field(default="", alias="TELEGRAM_CHAT_ID")
+    # Если Timeweb/провайдер режет api.telegram.org — HTTP или socks5h://proxy:port
+    telegram_proxy: str = Field(default="", alias="TELEGRAM_PROXY")
+    telegram_api_base: str = Field(default="https://api.telegram.org", alias="TELEGRAM_API_BASE")
     port: int = Field(default=8765, alias="PORT")
     scan_interval_sec: int = Field(default=300, alias="SCAN_INTERVAL_SEC")
     max_pages_per_source: int = Field(default=3, alias="MAX_PAGES_PER_SOURCE")

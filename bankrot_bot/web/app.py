@@ -28,6 +28,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings.telegram_bot_token,
         settings.telegram_chat_id,
         dry_run=settings.dry_run,
+        api_base=settings.telegram_api_base,
+        proxy=(settings.telegram_proxy or None),
     )
     scanner = Scanner(
         db,
@@ -88,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "telegram_ok": notifier.configured,
             "dry_run": settings.dry_run,
             "interval": settings.scan_interval_sec,
+            "last_telegram_error": db.get_meta("last_telegram_error") or "",
             "filters": [
                 "Только квартира / жилое помещение",
                 "В адресе — «Санкт-Петербург»",

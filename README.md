@@ -70,6 +70,8 @@ python main.py
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | токен бота | пусто |
 | `TELEGRAM_CHAT_ID` | id чата/канала | пусто |
+| `TELEGRAM_PROXY` | HTTP/SOCKS5h прокси до `api.telegram.org` (нужен, если хостинг режет Telegram) | пусто |
+| `TELEGRAM_API_BASE` | базовый URL Bot API | `https://api.telegram.org` |
 | `PORT` | порт панели | `8765` |
 | `SCAN_INTERVAL_SEC` | интервал опроса | `300` |
 | `MAX_PAGES_PER_SOURCE` | страниц за проход | `3` |

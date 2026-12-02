@@ -41,9 +41,14 @@
       </p>
       <div class="cta-row">
         <button id="scanBtn" type="button">Сканировать сейчас</button>
+        <button id="publishBtn" type="button" class="ghost">Дослать в Telegram</button>
         <a class="ghost" href="/api/lots">JSON лотов</a>
+        <a class="ghost" href="/api/telegram-doctor">Проверка Telegram</a>
       </div>
       <p id="scanMsg" class="msg" hidden></p>
+      {% if last_telegram_error %}
+        <p class="msg warn">Telegram: {{ last_telegram_error }}</p>
+      {% endif %}
     </section>
 
     <section class="stats">
@@ -106,9 +111,11 @@
 
   <script>
     const btn = document.getElementById('scanBtn');
+    const publishBtn = document.getElementById('publishBtn');
     const msg = document.getElementById('scanMsg');
     btn.addEventListener('click', async () => {
       btn.disabled = true;
+      publishBtn.disabled = true;
       msg.hidden = false;
       msg.textContent = 'Сканирование…';
       try {
@@ -124,6 +131,25 @@
         msg.textContent = String(e);
       } finally {
         btn.disabled = false;
+        publishBtn.disabled = false;
+      }
+    });
+    publishBtn.addEventListener('click', async () => {
+      btn.disabled = true;
+      publishBtn.disabled = true;
+      msg.hidden = false;
+      msg.textContent = 'Публикация в Telegram…';
+      try {
+        const res = await fetch('/api/publish', { method: 'POST' });
+        const data = await res.json();
+        const err = (data.telegram_errors || []).slice(-2).join(' · ');
+        msg.textContent = `В Telegram: ${data.published_count}` + (err ? ` · ${err}` : '');
+        setTimeout(() => location.reload(), 1200);
+      } catch (e) {
+        msg.textContent = String(e);
+      } finally {
+        btn.disabled = false;
+        publishBtn.disabled = false;
       }
     });
   </script>

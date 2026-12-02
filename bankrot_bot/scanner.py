@@ -253,7 +253,14 @@ class Scanner:
                     logger.warning("TG publish failed %s: %s", lot.dedupe_key, exc)
                     tg_errors.append(f"{lot.dedupe_key}: {exc}")
                     # Если Telegram недоступен — прекращаем пачку, чтобы не висеть минутами.
-                    if "ConnectError" in type(exc).__name__ or "Timeout" in type(exc).__name__:
+                    err_name = type(exc).__name__
+                    err_l = str(exc).lower()
+                    if (
+                        "Connect" in err_name
+                        or "Timeout" in err_name
+                        or "unreachable" in err_l
+                        or "api.telegram.org" in err_l
+                    ):
                         tg_errors.append("stop: telegram network error")
                         break
                     await asyncio.sleep(1.0)

@@ -146,6 +146,7 @@ uvicorn main:app --host 0.0.0.0 --port 80
 |------------------------|----------------------|
 | `TELEGRAM_BOT_TOKEN` | токен от @BotFather (длинная строка с `:`) |
 | `TELEGRAM_CHAT_ID` | число id чата/канала (например `123456789` или `-100…`) |
+| `TELEGRAM_PROXY` | **если в панели 18 лотов, а в Telegram 0 и doctor пишет ConnectTimeout** — HTTP/SOCKS прокси до Telegram, например `socks5h://user:pass@host:port` |
 | `HOST` | `0.0.0.0` |
 | `PORT` | `80` |
 | `SCAN_INTERVAL_SEC` | `300` |

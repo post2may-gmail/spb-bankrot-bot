@@ -114,6 +114,7 @@ button:disabled { opacity: 0.6; cursor: wait; transform: none; }
 }
 .ghost:hover { background: rgba(255,255,255,0.55); }
 .msg { margin: 0.8rem 0 0; color: var(--accent); font-weight: 600; }
+.msg.warn { color: var(--warn); font-weight: 600; max-width: 52rem; }
 
 .stats {
   display: grid;
