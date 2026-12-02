@@ -17,9 +17,10 @@ from bankrot_bot.telegram_notify import TelegramNotifier
 
 logger = logging.getLogger(__name__)
 
-# После деплоя один раз чистим старую выдачу (tbankrot / fedresurs / sample).
+# Режим ленты. catalogs_v2 — служебное сообщение в Telegram про ручную очистку старых постов.
 FEED_MODE_KEY = "feed_mode"
-FEED_MODE_CATALOGS = "catalogs_v1"
+FEED_MODE_CATALOGS = "catalogs_v2"
+NOTICE_KEY = "catalogs_v2_notice_sent"
 
 ALLOWED_CATALOG_SOURCES = {"alfalot.ru"}
 
@@ -54,16 +55,34 @@ class Scanner:
         try:
             async with make_client() as client:
                 if self.db.get_meta(FEED_MODE_KEY) != FEED_MODE_CATALOGS:
-                    reset_cleared = await self._reset_legacy_feed(client)
+                    # Не трогаем уже актуальные alfalot-лоты в БД — только помечаем режим.
+                    # Старые посты в Telegram без сохранённых message_id бот API удалить не может.
+                    if self.db.get_meta(FEED_MODE_KEY) != "catalogs_v1":
+                        reset_cleared = await self._reset_legacy_feed(client)
                     self.db.set_meta(FEED_MODE_KEY, FEED_MODE_CATALOGS)
                     logger.info(
-                        "legacy feed cleared (%s lots); mode=%s",
-                        reset_cleared,
+                        "feed mode -> %s (reset_cleared=%s)",
                         FEED_MODE_CATALOGS,
+                        reset_cleared,
                     )
 
                 if not self.catalog_urls:
                     raise RuntimeError("CATALOG_URLS пуст — задайте хотя бы один каталог ЭТП")
+
+                if self.db.get_meta(NOTICE_KEY) != "1":
+                    await self.notifier.send_text(
+                        client,
+                        (
+                            "🔄 <b>Лента обновлена</b>\n\n"
+                            "Публикуем только жилые лоты с прямых ЭТП (сейчас — Alfalot), "
+                            "со статусом «Прием заявок» и адресом «Санкт-Петербург».\n\n"
+                            "⚠️ Сообщения <b>выше этого</b> — старая выдача (tbankrot/fedresurs). "
+                            "Их нужно удалить вручную в чате/канале: бот не видит историю "
+                            "старых постов без их id.\n\n"
+                            "Ниже — актуальные объекты."
+                        ),
+                    )
+                    self.db.set_meta(NOTICE_KEY, "1")
 
                 st = ScanStats(source="catalogs")
                 try:

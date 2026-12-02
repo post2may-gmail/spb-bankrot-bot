@@ -172,7 +172,7 @@ class TelegramNotifier:
         payload = resp.json()
         if not payload.get("ok"):
             raise RuntimeError(f"Telegram sendMediaGroup(files) error: {payload}")
-        return self._first_message_id(payload)
+        return self._media_group_ids(payload)
 
     async def _send_media_group_urls(
         self,
@@ -197,15 +197,18 @@ class TelegramNotifier:
         data = resp.json()
         if not data.get("ok"):
             raise RuntimeError(f"Telegram sendMediaGroup error: {data}")
-        return self._first_message_id(data)
+        return self._media_group_ids(data)
 
     @staticmethod
-    def _first_message_id(data: dict[str, Any]) -> str | None:
+    def _media_group_ids(data: dict[str, Any]) -> str | None:
+        """Все message_id альбома через запятую — чтобы потом удалить целиком."""
         results = data.get("result") or []
         if not results:
             return None
-        first = results[0] if isinstance(results, list) else results
-        return str(first.get("message_id", "") or "") or None
+        if not isinstance(results, list):
+            results = [results]
+        ids = [str(item.get("message_id")) for item in results if item.get("message_id")]
+        return ",".join(ids) if ids else None
 
     async def send_text(self, client: httpx.AsyncClient, text: str) -> None:
         if self.dry_run or not self.configured:
@@ -213,14 +216,31 @@ class TelegramNotifier:
         await self._send_text(client, text)
 
     async def delete_message(self, client: httpx.AsyncClient, message_id: str) -> None:
+        """Удаляет одно сообщение или весь альбом (id через запятую / соседние id)."""
         if self.dry_run or not self.configured or not message_id:
             return
-        resp = await client.post(
-            self._api("deleteMessage"),
-            json={"chat_id": self.chat_id, "message_id": int(message_id)},
-            timeout=20.0,
-        )
-        data = resp.json()
-        if not data.get("ok"):
-            # Для media group удаляется только одно сообщение — этого достаточно.
-            logger.debug("deleteMessage %s: %s", message_id, data)
+        raw_ids: list[int] = []
+        for part in str(message_id).split(","):
+            part = part.strip()
+            if part.isdigit():
+                raw_ids.append(int(part))
+        if not raw_ids:
+            return
+        # На случай старых записей, где сохранён только первый id альбома.
+        expanded: list[int] = []
+        for mid in raw_ids:
+            for offset in range(0, 10):
+                expanded.append(mid + offset)
+        seen: set[int] = set()
+        for mid in expanded:
+            if mid in seen:
+                continue
+            seen.add(mid)
+            resp = await client.post(
+                self._api("deleteMessage"),
+                json={"chat_id": self.chat_id, "message_id": mid},
+                timeout=20.0,
+            )
+            data = resp.json()
+            if not data.get("ok"):
+                logger.debug("deleteMessage %s: %s", mid, data)
