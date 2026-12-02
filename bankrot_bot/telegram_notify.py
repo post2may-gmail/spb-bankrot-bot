@@ -321,11 +321,13 @@ class TelegramNotifier:
         raise RuntimeError(" | ".join(errors[-4:]) or "telegram unreachable")
 
     def _strategy_order(self, prefer: str | None) -> list[str]:
+        # На Timeweb Apps DNS-имя api.telegram.org часто чёрная дыра,
+        # а прямое HTTPS на один из IP Bot API проходит — ставим IP раньше httpx.
         base: list[str] = []
         if self.proxy:
             base.append("httpx_proxy")
-        base.extend(["httpx", "httpx_ipv4"])
         base.extend(f"ip:{ip}" for ip in FALLBACK_IPS)
+        base.extend(["httpx_ipv4", "httpx"])
         ordered: list[str] = []
         if prefer:
             ordered.append(prefer)
