@@ -116,6 +116,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "counts": db.counts(),
                 "last_scan": db.latest_scan(),
                 "scan_interval_sec": settings.scan_interval_sec,
+                "catalog_urls": settings.catalog_url_list,
+                "feed_mode": db.get_meta("feed_mode"),
             }
         )
 

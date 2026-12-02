@@ -17,10 +17,10 @@ from bankrot_bot.telegram_notify import TelegramNotifier
 
 logger = logging.getLogger(__name__)
 
-# catalogs_v3: полная очистка БД + перепубликация в Telegram (Alfalot + CDTRF).
+# catalogs_v4: сначала загрузка каталогов, очистка БД только при успехе.
 FEED_MODE_KEY = "feed_mode"
-FEED_MODE_CATALOGS = "catalogs_v3"
-NOTICE_KEY = "catalogs_v3_notice_sent"
+FEED_MODE_CATALOGS = "catalogs_v4"
+NOTICE_KEY = "catalogs_v4_notice_sent"
 
 ALLOWED_CATALOG_SOURCES = {"alfalot.ru", "cdtrf.ru"}
 
@@ -53,36 +53,12 @@ class Scanner:
         catalog_seen: set[str] = set()
         reset_cleared = 0
         try:
+            if not self.catalog_urls:
+                raise RuntimeError("CATALOG_URLS пуст — задайте хотя бы один каталог ЭТП")
+
             async with make_client() as client:
-                if self.db.get_meta(FEED_MODE_KEY) != FEED_MODE_CATALOGS:
-                    # Полный сброс: иначе лоты уже «published» в БД и в Telegram не уходят снова.
-                    reset_cleared = await self._reset_legacy_feed(client)
-                    self.db.set_meta(FEED_MODE_KEY, FEED_MODE_CATALOGS)
-                    self.db.set_meta(NOTICE_KEY, "0")
-                    logger.info(
-                        "feed mode -> %s (reset_cleared=%s)",
-                        FEED_MODE_CATALOGS,
-                        reset_cleared,
-                    )
-
-                if not self.catalog_urls:
-                    raise RuntimeError("CATALOG_URLS пуст — задайте хотя бы один каталог ЭТП")
-
-                if self.db.get_meta(NOTICE_KEY) != "1":
-                    await self.notifier.send_text(
-                        client,
-                        (
-                            "🔄 <b>Лента перезапущена</b>\n\n"
-                            "Источники: прямые каталоги ЭТП "
-                            "(Alfalot + CDTRF).\n"
-                            "Только жилые помещения, адрес со словом «Санкт-Петербург», "
-                            "статус «Прием заявок».\n\n"
-                            "Ниже — актуальные объекты."
-                        ),
-                    )
-                    self.db.set_meta(NOTICE_KEY, "1")
-
                 st = ScanStats(source="catalogs")
+                lots: list[Lot] = []
                 try:
                     lots = await fetch_all_catalogs(
                         client,
@@ -91,8 +67,58 @@ class Scanner:
                     )
                     st.fetched = len(lots)
                     st.matched = sum(1 for lot in lots if passes_lot_filters(lot)[0])
-                    for lot in lots:
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception("catalogs failed")
+                    st.error = str(exc)
+                    error = str(exc)
+
+                matched_lots = [lot for lot in lots if passes_lot_filters(lot)[0]]
+                need_reset = self.db.get_meta(FEED_MODE_KEY) != FEED_MODE_CATALOGS
+                empty_db = self.db.counts()["total"] == 0
+
+                # Очищаем старую выдачу ТОЛЬКО если уже есть что положить вместо неё.
+                if need_reset and matched_lots:
+                    reset_cleared = await self._reset_legacy_feed(client)
+                    self.db.set_meta(FEED_MODE_KEY, FEED_MODE_CATALOGS)
+                    self.db.set_meta(NOTICE_KEY, "0")
+                    logger.info(
+                        "feed mode -> %s (reset_cleared=%s, matched=%s)",
+                        FEED_MODE_CATALOGS,
+                        reset_cleared,
+                        len(matched_lots),
+                    )
+                elif need_reset and not matched_lots:
+                    logger.error(
+                        "skip DB reset: catalogs returned 0 matched lots "
+                        "(fetched=%s, error=%s)",
+                        st.fetched,
+                        st.error,
+                    )
+                    if not error:
+                        error = "каталоги не вернули подходящих лотов — база не очищена"
+                elif empty_db and not matched_lots and not error:
+                    error = "база пуста и каталоги не вернули лотов"
+
+                if matched_lots and self.db.get_meta(NOTICE_KEY) != "1":
+                    try:
+                        await self.notifier.send_text(
+                            client,
+                            (
+                                "🔄 <b>Лента обновлена</b>\n\n"
+                                "Источники: Alfalot + CDTRF.\n"
+                                "Только жилые помещения, адрес «Санкт-Петербург», "
+                                "статус «Прием заявок».\n\n"
+                                "Ниже — актуальные объекты."
+                            ),
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("telegram notice failed: %s", exc)
+                    self.db.set_meta(NOTICE_KEY, "1")
+
+                if matched_lots:
+                    for lot in matched_lots:
                         catalog_seen.add(lot.dedupe_key)
+                    # На ingest отдаём все lots — фильтр внутри повторится.
                     n_new, n_pub, skipped = await self._ingest(client, lots)
                     st.new = n_new
                     st.published = n_pub
@@ -107,14 +133,16 @@ class Scanner:
                     )
                     new_count += n_new
                     published_count += n_pub
-                except Exception as exc:  # noqa: BLE001
-                    logger.exception("catalogs failed")
-                    st.error = str(exc)
                 stats.append(st)
 
-                purged = await self._purge_stale(client, catalog_seen=catalog_seen)
-                if purged:
-                    logger.info("purged %s lots (filters / deadline / left catalog)", purged)
+                # Не чистим «пропавшие», если каталог в этом проходе пустой/упал.
+                if catalog_seen:
+                    purged = await self._purge_stale(client, catalog_seen=catalog_seen)
+                    if purged:
+                        logger.info(
+                            "purged %s lots (filters / deadline / left catalog)",
+                            purged,
+                        )
         except Exception as exc:  # noqa: BLE001
             error = str(exc)
             logger.exception("scan failed")
@@ -142,6 +170,7 @@ class Scanner:
             "stats": payload,
             "reset_cleared": reset_cleared,
             "error": error,
+            "counts": self.db.counts(),
         }
 
     async def _reset_legacy_feed(self, client: httpx.AsyncClient) -> int:
@@ -179,7 +208,7 @@ class Scanner:
                 ok, filter_reason = passes_lot_filters(lot)
                 if not ok:
                     reason = filter_reason
-                elif catalog_seen and lot.dedupe_key not in catalog_seen:
+                elif lot.dedupe_key not in catalog_seen:
                     reason = "left_catalog"
             if not reason:
                 continue
@@ -210,8 +239,11 @@ class Scanner:
         if photos:
             lot.photos = photos
             return lot
-        scraped = await scrape_photos_from_etp(client, lot.url, limit=10)
-        lot.photos = normalize_photo_urls(scraped, limit=10)
+        try:
+            scraped = await scrape_photos_from_etp(client, lot.url, limit=10)
+            lot.photos = normalize_photo_urls(scraped, limit=10)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("photo scrape failed for %s: %s", lot.dedupe_key, exc)
         return lot
 
     async def _ingest(
@@ -250,11 +282,11 @@ class Scanner:
                     lot,
                     photos_only=(result == "photos"),
                 )
-                if not msg_id and result == "photos":
-                    continue
+                # Даже без Telegram лот остаётся в панели со статусом new/published.
                 if self.notifier.configured and not self.notifier.dry_run:
-                    self.db.mark_published(lot.dedupe_key, msg_id)
-                    published_count += 1
+                    if msg_id:
+                        self.db.mark_published(lot.dedupe_key, msg_id)
+                        published_count += 1
                 elif self.notifier.dry_run:
                     self.db.mark_published(lot.dedupe_key, "dry-run")
                     published_count += 1
